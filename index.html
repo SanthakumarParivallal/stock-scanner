@@ -50,6 +50,10 @@
   .flash{position:absolute;inset:0;background:var(--good);opacity:0;pointer-events:none}
   .flash.go{animation:flash .5s ease}
   @keyframes flash{0%{opacity:.0}25%{opacity:.35}100%{opacity:0}}
+  .zoom{position:absolute;left:10px;right:10px;bottom:10px;display:flex;align-items:center;gap:10px;
+    background:rgba(0,0,0,.45);backdrop-filter:blur(6px);border-radius:12px;padding:8px 12px}
+  .zoom input{flex:1;accent-color:var(--accent)}
+  .zoom span{font-size:14px;color:#fff;flex:0 0 auto}
 
   .scan-status{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:13.5px;color:var(--muted);min-height:20px}
   .dot{width:9px;height:9px;border-radius:50%;background:#64748b;flex:0 0 auto}
@@ -157,10 +161,24 @@
         <button class="icon-btn" id="flipBtn" title="Switch camera" style="display:none">🔄</button>
       </div>
       <div class="flash" id="flash"></div>
+      <div class="zoom" id="zoomWrap" style="display:none">
+        <span>➖</span><input type="range" id="zoomSlider" aria-label="zoom" /><span>➕</span>
+      </div>
     </div>
     <div class="scan-status"><span class="dot" id="statusDot"></span><span id="statusText">Camera is off</span></div>
     <div style="height:10px"></div>
-    <button class="btn" id="scanBtn">📷 Start scanning</button>
+    <button class="btn" id="scanBtn">📷 Start live scanning</button>
+    <div style="height:10px"></div>
+    <div class="btn-row">
+      <button class="btn secondary" id="photoBtn">📸 Snap a barcode</button>
+      <button class="btn ghost" id="tipsBtn">ℹ️ Scan tips</button>
+    </div>
+    <input id="photoInput" type="file" accept="image/*" capture="environment" style="display:none" />
+    <p class="hint" id="scanTips" style="display:none">
+      <b>On iPhone, if live scanning won't lock on:</b> tap <b>📸 Snap a barcode</b>, hold the phone steady
+      about 10–15&nbsp;cm from the barcode so it fills the box, then take the photo. Good light helps a lot —
+      or use the zoom slider while live scanning.
+    </p>
 
     <div style="height:12px"></div>
     <div class="add-row">
@@ -201,7 +219,7 @@
           <label class="toggle"><input type="checkbox" id="setFeedback" checked><span class="slider"></span></label>
         </div>
         <div class="switch">
-          <span>Look up product names online<br><small style="color:var(--muted)">Uses Open Food Facts for groceries</small></span>
+          <span>Look up product names online<br><small style="color:var(--muted)">Checks free food, household &amp; general product databases</small></span>
           <label class="toggle"><input type="checkbox" id="setLookup" checked><span class="slider"></span></label>
         </div>
         <div class="switch">
@@ -346,19 +364,46 @@
     if(li){ li.classList.add('new'); setTimeout(()=>li.classList.remove('new'),400); }
   }
 
-  /* ---------- Online name lookup (Open Food Facts) ---------- */
+  /* ---------- Online name lookup (several free databases) ---------- */
+  function applyName(code, nm){
+    nm = (nm||'').trim(); if(!nm) return false;
+    const it = items.find(x=>x.barcode===code);
+    if(it && (!it.name || it.name===it.barcode)){
+      it.name = nm;
+      if(settings.catalog) catalog[code] = nm;
+      render();
+      toast('Found: '+nm);
+      return true;
+    }
+    return false;
+  }
   async function lookup(code){
-    try{
-      const r = await fetch('https://world.openfoodfacts.org/api/v0/product/'+code+'.json');
-      const d = await r.json();
-      if(d && d.status === 1 && d.product){
-        const p = d.product;
-        const nm = p.product_name || p.generic_name ||
-          [p.brands, p.quantity].filter(Boolean).join(' ');
-        if(nm){
-          const it = items.find(x=>x.barcode===code);
-          if(it && !it.name){ it.name = nm; if(settings.catalog) catalog[code]=nm; render(); toast('Found: '+nm); }
+    // Open Food / Products / Beauty Facts — food, household & general, beauty. All free, no key.
+    const bases = [
+      'https://world.openfoodfacts.org',
+      'https://world.openproductsfacts.org',
+      'https://world.openbeautyfacts.org'
+    ];
+    for(const b of bases){
+      try{
+        const r = await fetch(b+'/api/v2/product/'+code+'.json?fields=product_name,generic_name,brands,quantity');
+        if(!r.ok) continue;
+        const d = await r.json();
+        const p = d && d.product;
+        if(p){
+          const nm = (p.product_name||'').trim() || (p.generic_name||'').trim()
+            || [p.brands, p.quantity].filter(Boolean).join(' ').trim();
+          if(nm && applyName(code, nm)) return;
         }
+      }catch(e){ /* keep trying next source */ }
+    }
+    // Fallback: UPCitemdb free trial — general merchandise (limited daily lookups)
+    try{
+      const r = await fetch('https://api.upcitemdb.com/prod/trial/lookup?upc='+code);
+      if(r.ok){
+        const d = await r.json();
+        const t = d && d.items && d.items[0] && d.items[0].title;
+        if(t) applyName(code, t);
       }
     }catch(e){ /* offline or not found — stay silent */ }
   }
@@ -383,6 +428,26 @@
   $('addBtn').addEventListener('click', ()=>{ addManual($('manualInput').value); $('manualInput').value=''; $('manualInput').focus(); });
   $('manualInput').addEventListener('keydown', e=>{ if(e.key==='Enter'){ addManual($('manualInput').value); $('manualInput').value=''; } });
 
+  /* ---------- Photo capture (reliable on iPhone) ---------- */
+  $('photoBtn').addEventListener('click', ()=>{ $('photoInput').click(); });
+  $('tipsBtn').addEventListener('click', ()=>{
+    const t = $('scanTips'); t.style.display = t.style.display==='none' ? 'block' : 'none';
+  });
+  $('photoInput').addEventListener('change', async e=>{
+    const f = e.target.files && e.target.files[0]; if(!f) return;
+    toast('Reading photo…');
+    const url = URL.createObjectURL(f);
+    try{
+      const r = new ZXing.BrowserMultiFormatReader(hints());
+      const res = await r.decodeFromImageUrl(url);
+      addScan(res.getText());
+    }catch(err){
+      toast('No barcode found — fill the box & try again', true);
+    }finally{
+      URL.revokeObjectURL(url); e.target.value='';
+    }
+  });
+
   /* ================= SCANNER ================= */
   let reader = null, scanning = false, devices = [], devIndex = 0, track = null, torchOn = false;
 
@@ -397,11 +462,12 @@
 
   async function startScan(){
     try{
-      reader = new ZXing.BrowserMultiFormatReader(hints(), { delayBetweenScanSuccess: 900, delayBetweenScanAttempts: 110 });
+      reader = new ZXing.BrowserMultiFormatReader(hints(), { delayBetweenScanSuccess: 1200, delayBetweenScanAttempts: 80 });
       setStatus('starting','Starting camera…');
+      const base = { width:{ideal:1920}, height:{ideal:1080}, frameRate:{ideal:30} };
       const constraints = deviceForIndex()
-        ? { video: { deviceId: { exact: deviceForIndex() } } }
-        : { video: { facingMode: { ideal: 'environment' } } };
+        ? { video: Object.assign({ deviceId: { exact: deviceForIndex() } }, base) }
+        : { video: Object.assign({ facingMode: { ideal: 'environment' } }, base) };
       await reader.decodeFromConstraints(constraints, 'video', (result, err)=>{
         if(result){ addScan(result.getText()); doFlash(); }
       });
@@ -413,6 +479,7 @@
       const v = $('video');
       track = (v.srcObject && v.srcObject.getVideoTracks) ? v.srcObject.getVideoTracks()[0] : null;
       setupTorch();
+      setupFocusZoom();
       try{ devices = await reader.listVideoInputDevices(); }catch(e){ devices = []; }
       $('flipBtn').style.display = devices.length > 1 ? 'grid' : 'none';
       if(audioCtx && audioCtx.state==='suspended') audioCtx.resume();
@@ -434,8 +501,8 @@
     try{ if(reader) reader.reset(); }catch(e){}
     scanning = false; torchOn = false; track = null;
     $('scanbox').classList.remove('on');
-    $('scanBtn').textContent = '📷 Start scanning';
-    $('torchBtn').style.display='none'; $('flipBtn').style.display='none';
+    $('scanBtn').textContent = '📷 Start live scanning';
+    $('torchBtn').style.display='none'; $('flipBtn').style.display='none'; $('zoomWrap').style.display='none';
     setStatus('off','Camera is off');
   }
 
@@ -451,6 +518,25 @@
       if(caps && 'torch' in caps){ $('torchBtn').style.display='grid'; }
       else { $('torchBtn').style.display='none'; }
     }catch(e){ $('torchBtn').style.display='none'; }
+  }
+  function setupFocusZoom(){
+    try{
+      const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+      // continuous autofocus where supported
+      try{ if(caps.focusMode && caps.focusMode.includes && caps.focusMode.includes('continuous'))
+        track.applyConstraints({ advanced:[{ focusMode:'continuous' }] }); }catch(e){}
+      // zoom slider where supported
+      const z = caps.zoom;
+      if(z && (z.max||0) > (z.min||0)){
+        const s = $('zoomSlider');
+        s.min = z.min; s.max = z.max; s.step = z.step || 0.1;
+        try{ s.value = (track.getSettings && track.getSettings().zoom) || z.min; }catch(e){ s.value = z.min; }
+        $('zoomWrap').style.display = 'flex';
+        s.oninput = ()=>{ try{ track.applyConstraints({ advanced:[{ zoom: +s.value }] }); }catch(e){} };
+      } else {
+        $('zoomWrap').style.display = 'none';
+      }
+    }catch(e){ $('zoomWrap').style.display = 'none'; }
   }
   $('torchBtn').addEventListener('click', async ()=>{
     if(!track) return;
