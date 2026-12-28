@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Cash &amp; Carry — Stock Scanner</title>
+<meta name="theme-color" content="#0f766e" />
+<style>
+  :root{
+    --bg:#0b1220; --panel:#131c2e; --panel2:#1b2740; --line:#263352;
+    --text:#eaf0ff; --muted:#93a1c0; --accent:#14b8a6; --accent2:#0ea5a3;
+    --danger:#ef4444; --warn:#f59e0b; --good:#22c55e; --radius:16px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0}
+  body{
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:linear-gradient(180deg,#0b1220,#0a0f1a);
+    color:var(--text);min-height:100vh;line-height:1.4;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .wrap{max-width:720px;margin:0 auto;padding:14px 14px 120px}
+  header{display:flex;align-items:center;gap:12px;margin:4px 0 14px}
+  .logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,var(--accent),#0ea5e9);
+    display:grid;place-items:center;font-size:22px;flex:0 0 auto;box-shadow:0 6px 18px rgba(20,184,166,.35)}
+  header h1{font-size:19px;margin:0;font-weight:700;letter-spacing:.2px}
+  header p{margin:2px 0 0;font-size:12.5px;color:var(--muted)}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:14px;margin-bottom:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+
+  /* Scanner */
+  .scanbox{position:relative;border-radius:14px;overflow:hidden;background:#000;aspect-ratio:4/3;display:none}
+  .scanbox.on{display:block}
+  video{width:100%;height:100%;object-fit:cover;display:block}
+  .reticle{position:absolute;inset:0;pointer-events:none}
+  .reticle::before{content:"";position:absolute;left:8%;right:8%;top:50%;height:2px;transform:translateY(-50%);
+    background:linear-gradient(90deg,transparent,var(--accent),transparent);box-shadow:0 0 12px var(--accent);
+    animation:sweep 2s ease-in-out infinite}
+  .frame{position:absolute;left:8%;right:8%;top:22%;bottom:22%;border:2px solid rgba(255,255,255,.55);border-radius:10px}
+  .frame span{position:absolute;width:22px;height:22px;border:3px solid var(--accent)}
+  .frame span:nth-child(1){left:-2px;top:-2px;border-right:0;border-bottom:0;border-radius:8px 0 0 0}
+  .frame span:nth-child(2){right:-2px;top:-2px;border-left:0;border-bottom:0;border-radius:0 8px 0 0}
+  .frame span:nth-child(3){left:-2px;bottom:-2px;border-right:0;border-top:0;border-radius:0 0 0 8px}
+  .frame span:nth-child(4){right:-2px;bottom:-2px;border-left:0;border-top:0;border-radius:0 0 8px 0}
+  @keyframes sweep{0%,100%{top:26%}50%{top:74%}}
+  .cam-controls{position:absolute;top:10px;right:10px;display:flex;gap:8px}
+  .icon-btn{width:40px;height:40px;border-radius:10px;border:0;background:rgba(0,0,0,.5);color:#fff;font-size:18px;
+    backdrop-filter:blur(6px);display:grid;place-items:center}
+  .flash{position:absolute;inset:0;background:var(--good);opacity:0;pointer-events:none}
+  .flash.go{animation:flash .5s ease}
+  @keyframes flash{0%{opacity:.0}25%{opacity:.35}100%{opacity:0}}
+
+  .scan-status{display:flex;align-items:center;gap:10px;margin-top:10px;font-size:13.5px;color:var(--muted);min-height:20px}
+  .dot{width:9px;height:9px;border-radius:50%;background:#64748b;flex:0 0 auto}
+  .dot.live{background:var(--good);box-shadow:0 0 0 0 rgba(34,197,94,.7);animation:pulse 1.6s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.6)}70%{box-shadow:0 0 0 10px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}
+
+  /* Buttons */
+  .btn{appearance:none;border:0;border-radius:12px;padding:13px 16px;font-size:15px;font-weight:650;
+    color:#06201d;background:var(--accent);display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    cursor:pointer;transition:transform .05s ease,filter .15s;width:100%}
+  .btn:active{transform:scale(.98)}
+  .btn.secondary{background:var(--panel2);color:var(--text);border:1px solid var(--line)}
+  .btn.ghost{background:transparent;color:var(--muted);border:1px solid var(--line)}
+  .btn.danger{background:transparent;color:#fca5a5;border:1px solid rgba(239,68,68,.4)}
+  .btn.sm{padding:9px 12px;font-size:13px;width:auto}
+  .btn-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .btn-row.three{grid-template-columns:1fr 1fr 1fr}
+
+  /* Manual add */
+  .add-row{display:flex;gap:8px}
+  .add-row input{flex:1;min-width:0;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:12px;padding:12px 14px;font-size:15px}
+  .add-row input:focus{outline:none;border-color:var(--accent)}
+
+  /* Meta */
+  .meta{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+  .meta label{flex:1;min-width:140px;font-size:12px;color:var(--muted)}
+  .meta input{width:100%;margin-top:4px;background:var(--panel2);border:1px solid var(--line);color:var(--text);
+    border-radius:10px;padding:10px 12px;font-size:14px}
+  .meta input:focus{outline:none;border-color:var(--accent)}
+
+  /* List */
+  .list-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+  .list-head h2{font-size:15px;margin:0}
+  .counts{font-size:12.5px;color:var(--muted)}
+  .counts b{color:var(--text)}
+  ul.items{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+  li.item{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 10px 10px 12px;
+    display:flex;align-items:center;gap:10px}
+  li.item.new{animation:pop .35s ease}
+  @keyframes pop{0%{transform:scale(.96);background:#163a36}100%{transform:scale(1)}}
+  .item .info{flex:1;min-width:0}
+  .item .name{font-size:15px;font-weight:600;background:transparent;border:0;color:var(--text);width:100%;padding:2px 0}
+  .item .name::placeholder{color:#6b7a99}
+  .item .name:focus{outline:none;border-bottom:1px dashed var(--accent)}
+  .item .sub{font-size:11.5px;color:var(--muted);margin-top:2px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .tag{font-variant-numeric:tabular-nums}
+  .tag.unknown{color:var(--warn)}
+  .qty{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+  .qstep{width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:var(--panel);color:var(--text);
+    font-size:19px;display:grid;place-items:center;line-height:1}
+  .qstep:active{background:#223154}
+  .qnum{min-width:30px;text-align:center;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
+  .del{width:34px;height:34px;border-radius:9px;border:0;background:transparent;color:#8794b3;font-size:17px;flex:0 0 auto}
+  .del:active{color:var(--danger)}
+  .empty{text-align:center;color:var(--muted);padding:26px 10px;font-size:14px}
+  .empty .big{font-size:34px;margin-bottom:6px}
+
+  /* Sticky action bar */
+  .actionbar{position:fixed;left:0;right:0;bottom:0;background:rgba(10,15,26,.92);backdrop-filter:blur(10px);
+    border-top:1px solid var(--line);padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:30}
+  .actionbar .inner{max-width:720px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+
+  /* Toast */
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:84px;background:#0f2a26;border:1px solid var(--accent2);
+    color:#d7fff7;padding:10px 16px;border-radius:999px;font-size:14px;font-weight:600;z-index:50;opacity:0;
+    transition:opacity .2s,transform .2s;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.4);max-width:90vw;text-align:center}
+  .toast.show{opacity:1;transform:translateX(-50%) translateY(-6px)}
+  .toast.err{background:#2a1111;border-color:#ef4444;color:#ffd7d7}
+
+  /* Settings */
+  details.settings summary{cursor:pointer;font-size:14px;color:var(--muted);list-style:none;display:flex;align-items:center;gap:8px}
+  details.settings summary::-webkit-details-marker{display:none}
+  .switch{display:flex;align-items:center;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .switch:last-child{border-bottom:0}
+  .toggle{position:relative;width:46px;height:26px;flex:0 0 auto}
+  .toggle input{opacity:0;width:100%;height:100%;margin:0}
+  .slider{position:absolute;inset:0;background:#33425f;border-radius:999px;transition:.2s}
+  .slider::before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .toggle input:checked + .slider{background:var(--accent)}
+  .toggle input:checked + .slider::before{transform:translateX(20px)}
+  .hint{font-size:12px;color:var(--muted);margin-top:8px;line-height:1.5}
+  a{color:var(--accent)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">🛒</div>
+    <div>
+      <h1>Cash &amp; Carry Stock List</h1>
+      <p>Scan a barcode → build your buying list → PDF or copy</p>
+    </div>
+  </header>
+
+  <!-- Scanner -->
+  <section class="card">
+    <div class="scanbox" id="scanbox">
+      <video id="video" playsinline muted></video>
+      <div class="reticle">
+        <div class="frame"><span></span><span></span><span></span><span></span></div>
+      </div>
+      <div class="cam-controls">
+        <button class="icon-btn" id="torchBtn" title="Torch" style="display:none">🔦</button>
+        <button class="icon-btn" id="flipBtn" title="Switch camera" style="display:none">🔄</button>
+      </div>
+      <div class="flash" id="flash"></div>
+    </div>
+    <div class="scan-status"><span class="dot" id="statusDot"></span><span id="statusText">Camera is off</span></div>
+    <div style="height:10px"></div>
+    <button class="btn" id="scanBtn">📷 Start scanning</button>
+
+    <div style="height:12px"></div>
+    <div class="add-row">
+      <input id="manualInput" inputmode="text" placeholder="Or type barcode / product name" />
+      <button class="btn sm" id="addBtn" style="padding:0 16px">Add</button>
+    </div>
+  </section>
+
+  <!-- List -->
+  <section class="card">
+    <div class="meta">
+      <label>Supplier / list name
+        <input id="supplier" placeholder="Cash &amp; Carry" />
+      </label>
+      <label>Date
+        <input id="listDate" type="date" />
+      </label>
+    </div>
+
+    <div class="list-head">
+      <h2>Your list</h2>
+      <div class="counts" id="counts">0 items</div>
+    </div>
+    <ul class="items" id="items"></ul>
+    <div class="empty" id="empty">
+      <div class="big">📝</div>
+      Nothing yet — start scanning or type a product above.
+    </div>
+  </section>
+
+  <!-- Settings -->
+  <section class="card">
+    <details class="settings">
+      <summary>⚙️ Settings &amp; help</summary>
+      <div style="margin-top:12px">
+        <div class="switch">
+          <span>Beep + vibrate on scan</span>
+          <label class="toggle"><input type="checkbox" id="setFeedback" checked><span class="slider"></span></label>
+        </div>
+        <div class="switch">
+          <span>Look up product names online<br><small style="color:var(--muted)">Uses Open Food Facts for groceries</small></span>
+          <label class="toggle"><input type="checkbox" id="setLookup" checked><span class="slider"></span></label>
+        </div>
+        <div class="switch">
+          <span>Remember product names<br><small style="color:var(--muted)">Next time a barcode fills in automatically</small></span>
+          <label class="toggle"><input type="checkbox" id="setCatalog" checked><span class="slider"></span></label>
+        </div>
+        <p class="hint">
+          <b>Tip:</b> point the back camera at the barcode and hold steady. When you scan the same item again
+          the quantity goes up by one. Tap a product name to edit it — it's saved for next time.<br><br>
+          <b>Catalog:</b> <span id="catCount">0</span> saved names ·
+          <a href="#" id="exportCatalog">export</a> ·
+          <a href="#" id="clearCatalog">clear saved names</a>
+        </p>
+      </div>
+    </details>
+  </section>
+
+  <p class="hint" style="text-align:center">Works offline once loaded · Your data stays on this device.</p>
+</div>
+
+<!-- Sticky actions -->
+<div class="actionbar">
+  <div class="inner">
+    <button class="btn secondary" id="copyBtn">📋 Copy</button>
+    <button class="btn" id="pdfBtn">📄 PDF</button>
+    <button class="btn danger" id="clearBtn">🗑 Clear</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- Libraries -->
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
+<script>
+(function(){
+  "use strict";
+  const $ = id => document.getElementById(id);
+
+  /* ---------- State ---------- */
+  let items = load('cc_items', []);          // [{barcode,name,qty,known}]
+  let catalog = load('cc_catalog', {});      // {barcode: name}
+  let settings = load('cc_settings', {feedback:true, lookup:true, catalog:true});
+
+  /* ---------- Persistence ---------- */
+  function load(k, def){ try{ const v = localStorage.getItem(k); return v?JSON.parse(v):def; }catch(e){ return def; } }
+  function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+  function persist(){ save('cc_items', items); save('cc_catalog', catalog); save('cc_settings', settings); }
+
+  /* ---------- Toast ---------- */
+  let toastTimer;
+  function toast(msg, isErr){
+    const t = $('toast'); t.textContent = msg; t.className = 'toast show' + (isErr?' err':'');
+    clearTimeout(toastTimer); toastTimer = setTimeout(()=>{ t.className = 'toast'; }, 1700);
+  }
+
+  /* ---------- Feedback (beep + vibrate) ---------- */
+  let audioCtx;
+  function beep(){
+    if(!settings.feedback) return;
+    try{
+      audioCtx = audioCtx || new (window.AudioContext||window.webkitAudioContext)();
+      if(audioCtx.state === 'suspended') audioCtx.resume();
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type='square'; o.frequency.value=880; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.25, audioCtx.currentTime+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime+0.16);
+      o.start(); o.stop(audioCtx.currentTime+0.17);
+    }catch(e){}
+    try{ if(navigator.vibrate) navigator.vibrate(60); }catch(e){}
+  }
+
+  /* ---------- Rendering ---------- */
+  function render(){
+    const ul = $('items'); ul.innerHTML = '';
+    $('empty').style.display = items.length ? 'none' : 'block';
+    items.forEach((it, i)=>{
+      const li = document.createElement('li');
+      li.className = 'item';
+      const known = it.name && it.name !== it.barcode;
+      li.innerHTML = `
+        <div class="info">
+          <input class="name" value="${esc(it.name||'')}" placeholder="${esc(it.barcode)} — tap to name" data-i="${i}" />
+          <div class="sub">
+            <span class="tag ${known?'':'unknown'}">${it.barcode ? '#'+esc(it.barcode) : 'manual'}</span>
+          </div>
+        </div>
+        <div class="qty">
+          <button class="qstep" data-dec="${i}" aria-label="minus">−</button>
+          <span class="qnum">${it.qty}</span>
+          <button class="qstep" data-inc="${i}" aria-label="plus">+</button>
+        </div>
+        <button class="del" data-del="${i}" aria-label="delete">✕</button>`;
+      ul.appendChild(li);
+    });
+    const units = items.reduce((s,it)=>s+it.qty,0);
+    $('counts').innerHTML = `<b>${items.length}</b> item${items.length!==1?'s':''} · <b>${units}</b> unit${units!==1?'s':''}`;
+    $('catCount').textContent = Object.keys(catalog).length;
+    persist();
+  }
+  function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+  /* ---------- Add / increment an item ---------- */
+  function addScan(code){
+    code = (code||'').trim(); if(!code) return;
+    const existing = items.find(it => it.barcode === code);
+    if(existing){
+      existing.qty++;
+      render();
+      flashItemByBarcode(code);
+      toast('＋1  '+ (existing.name||code));
+      beep();
+      return;
+    }
+    const name = (settings.catalog && catalog[code]) ? catalog[code] : '';
+    items.unshift({ barcode: code, name: name, qty: 1 });
+    render();
+    flashFirst();
+    toast(name ? ('Added  '+name) : ('New barcode  '+code));
+    beep();
+    if(!name && settings.lookup && /^\d{8,14}$/.test(code)) lookup(code);
+  }
+
+  // Manual entry: could be a barcode or a free-text product name
+  function addManual(text){
+    text = (text||'').trim(); if(!text) return;
+    if(/^\d{6,14}$/.test(text)){ addScan(text); return; }
+    // treat as a named product (no barcode)
+    items.unshift({ barcode:'', name:text, qty:1 });
+    render(); flashFirst(); toast('Added  '+text); beep();
+  }
+
+  function flashFirst(){
+    const first = document.querySelector('ul.items li.item');
+    if(first){ first.classList.add('new'); setTimeout(()=>first.classList.remove('new'),400); }
+  }
+  function flashItemByBarcode(code){
+    const idx = items.findIndex(it=>it.barcode===code);
+    const li = document.querySelectorAll('ul.items li.item')[idx];
+    if(li){ li.classList.add('new'); setTimeout(()=>li.classList.remove('new'),400); }
+  }
+
+  /* ---------- Online name lookup (Open Food Facts) ---------- */
+  async function lookup(code){
+    try{
+      const r = await fetch('https://world.openfoodfacts.org/api/v0/product/'+code+'.json');
+      const d = await r.json();
+      if(d && d.status === 1 && d.product){
+        const p = d.product;
+        const nm = p.product_name || p.generic_name ||
+          [p.brands, p.quantity].filter(Boolean).join(' ');
+        if(nm){
+          const it = items.find(x=>x.barcode===code);
+          if(it && !it.name){ it.name = nm; if(settings.catalog) catalog[code]=nm; render(); toast('Found: '+nm); }
+        }
+      }
+    }catch(e){ /* offline or not found — stay silent */ }
+  }
+
+  /* ---------- List interactions (event delegation) ---------- */
+  $('items').addEventListener('click', e=>{
+    const t = e.target;
+    if(t.dataset.inc!=null){ items[+t.dataset.inc].qty++; render(); }
+    else if(t.dataset.dec!=null){ const i=+t.dataset.dec; items[i].qty--; if(items[i].qty<1) items.splice(i,1); render(); }
+    else if(t.dataset.del!=null){ items.splice(+t.dataset.del,1); render(); }
+  });
+  $('items').addEventListener('change', e=>{
+    if(e.target.classList.contains('name')){
+      const i = +e.target.dataset.i, nm = e.target.value.trim();
+      items[i].name = nm;
+      if(nm && items[i].barcode && settings.catalog){ catalog[items[i].barcode] = nm; }
+      render();
+    }
+  });
+
+  /* ---------- Manual add wiring ---------- */
+  $('addBtn').addEventListener('click', ()=>{ addManual($('manualInput').value); $('manualInput').value=''; $('manualInput').focus(); });
+  $('manualInput').addEventListener('keydown', e=>{ if(e.key==='Enter'){ addManual($('manualInput').value); $('manualInput').value=''; } });
+
+  /* ================= SCANNER ================= */
+  let reader = null, scanning = false, devices = [], devIndex = 0, track = null, torchOn = false;
+
+  function hints(){
+    const F = ZXing.BarcodeFormat, map = new Map();
+    map.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+      F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.CODE_93
+    ]);
+    map.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    return map;
+  }
+
+  async function startScan(){
+    try{
+      reader = new ZXing.BrowserMultiFormatReader(hints(), { delayBetweenScanSuccess: 900, delayBetweenScanAttempts: 110 });
+      setStatus('starting','Starting camera…');
+      const constraints = deviceForIndex()
+        ? { video: { deviceId: { exact: deviceForIndex() } } }
+        : { video: { facingMode: { ideal: 'environment' } } };
+      await reader.decodeFromConstraints(constraints, 'video', (result, err)=>{
+        if(result){ addScan(result.getText()); doFlash(); }
+      });
+      scanning = true;
+      $('scanbox').classList.add('on');
+      $('scanBtn').textContent = '⏹ Stop scanning';
+      setStatus('live','Scanning… point at a barcode');
+      // enable torch / flip controls
+      const v = $('video');
+      track = (v.srcObject && v.srcObject.getVideoTracks) ? v.srcObject.getVideoTracks()[0] : null;
+      setupTorch();
+      try{ devices = await reader.listVideoInputDevices(); }catch(e){ devices = []; }
+      $('flipBtn').style.display = devices.length > 1 ? 'grid' : 'none';
+      if(audioCtx && audioCtx.state==='suspended') audioCtx.resume();
+    }catch(e){
+      console.error(e);
+      setStatus('off','Camera blocked');
+      const msg = location.protocol==='file:' ?
+        'Camera needs https. Host the file online (see notes) to scan on your phone.' :
+        'Could not open the camera — check permission in your browser.';
+      toast('Camera error', true);
+      alert(msg);
+      stopScan();
+    }
+  }
+
+  function deviceForIndex(){ return devices[devIndex] ? devices[devIndex].deviceId : undefined; }
+
+  function stopScan(){
+    try{ if(reader) reader.reset(); }catch(e){}
+    scanning = false; torchOn = false; track = null;
+    $('scanbox').classList.remove('on');
+    $('scanBtn').textContent = '📷 Start scanning';
+    $('torchBtn').style.display='none'; $('flipBtn').style.display='none';
+    setStatus('off','Camera is off');
+  }
+
+  function setStatus(state, text){
+    const d = $('statusDot');
+    d.className = 'dot' + (state==='live'?' live':'');
+    $('statusText').textContent = text;
+  }
+
+  function setupTorch(){
+    try{
+      const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+      if(caps && 'torch' in caps){ $('torchBtn').style.display='grid'; }
+      else { $('torchBtn').style.display='none'; }
+    }catch(e){ $('torchBtn').style.display='none'; }
+  }
+  $('torchBtn').addEventListener('click', async ()=>{
+    if(!track) return;
+    try{ torchOn=!torchOn; await track.applyConstraints({advanced:[{torch:torchOn}]});
+      $('torchBtn').style.background = torchOn ? 'rgba(245,158,11,.85)' : 'rgba(0,0,0,.5)';
+    }catch(e){ toast('Torch not available', true); }
+  });
+  $('flipBtn').addEventListener('click', async ()=>{
+    if(devices.length<2) return;
+    devIndex = (devIndex+1) % devices.length;
+    try{ if(reader) reader.reset(); }catch(e){}
+    await startScan();
+  });
+
+  $('scanBtn').addEventListener('click', ()=>{ scanning ? stopScan() : startScan(); });
+
+  /* ---------- scan flash ---------- */
+  let flashTimer;
+  function doFlash(){
+    const f = $('flash'); f.classList.remove('go'); void f.offsetWidth; f.classList.add('go');
+  }
+
+  /* ================= EXPORTS ================= */
+  function listMeta(){
+    const supplier = ($('supplier').value || 'Cash & Carry').trim();
+    const date = $('listDate').value || new Date().toISOString().slice(0,10);
+    return { supplier, date };
+  }
+
+  // Copy as clean text (great for WhatsApp / notes)
+  $('copyBtn').addEventListener('click', async ()=>{
+    if(!items.length){ toast('List is empty', true); return; }
+    const { supplier, date } = listMeta();
+    const units = items.reduce((s,it)=>s+it.qty,0);
+    let txt = `${supplier} — Stock List (${date})\n`;
+    txt += '-------------------------------\n';
+    items.forEach((it,i)=>{
+      const nm = it.name || it.barcode || 'Unnamed';
+      txt += `${String(i+1).padStart(2,' ')}. ${nm}  ×${it.qty}\n`;
+    });
+    txt += '-------------------------------\n';
+    txt += `Total: ${items.length} items, ${units} units`;
+    try{
+      await navigator.clipboard.writeText(txt);
+      toast('Copied to clipboard ✓');
+    }catch(e){
+      // fallback
+      const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select();
+      try{ document.execCommand('copy'); toast('Copied ✓'); }catch(_){ prompt('Copy your list:', txt); }
+      ta.remove();
+    }
+  });
+
+  // PDF
+  $('pdfBtn').addEventListener('click', ()=>{
+    if(!items.length){ toast('List is empty', true); return; }
+    if(!window.jspdf){ toast('PDF library not loaded', true); return; }
+    const { supplier, date } = listMeta();
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ unit:'pt', format:'a4' });
+    const units = items.reduce((s,it)=>s+it.qty,0);
+
+    doc.setFillColor(15,118,110); doc.rect(0,0,595,70,'F');
+    doc.setTextColor(255,255,255); doc.setFont('helvetica','bold'); doc.setFontSize(20);
+    doc.text('Cash & Carry — Stock List', 40, 38);
+    doc.setFont('helvetica','normal'); doc.setFontSize(11);
+    doc.text(`${supplier}    |    ${date}`, 40, 56);
+
+    const body = items.map((it,i)=>[ i+1, it.name || '(unnamed)', it.barcode || '—', String(it.qty), '' ]);
+    doc.autoTable({
+      startY: 90,
+      head: [['#','Product','Barcode','Qty','Got ✓']],
+      body,
+      styles:{ fontSize:11, cellPadding:6, lineColor:[230,230,230], lineWidth:0.5 },
+      headStyles:{ fillColor:[20,184,166], textColor:255, halign:'left' },
+      alternateRowStyles:{ fillColor:[246,250,249] },
+      columnStyles:{ 0:{cellWidth:28, halign:'center'}, 3:{cellWidth:40, halign:'center'}, 4:{cellWidth:48, halign:'center'} },
+      margin:{ left:40, right:40 }
+    });
+    const y = doc.lastAutoTable.finalY + 24;
+    doc.setFont('helvetica','bold'); doc.setFontSize(12); doc.setTextColor(30,30,30);
+    doc.text(`Total: ${items.length} items,  ${units} units`, 40, y);
+
+    const fname = `stock-list-${date}.pdf`;
+    doc.save(fname);
+    toast('PDF saved');
+  });
+
+  // Clear list
+  $('clearBtn').addEventListener('click', ()=>{
+    if(!items.length){ toast('Already empty'); return; }
+    if(confirm('Clear the whole list? (Saved product names are kept.)')){
+      items = []; render(); toast('List cleared');
+    }
+  });
+
+  /* ---------- Settings wiring ---------- */
+  $('setFeedback').checked = !!settings.feedback;
+  $('setLookup').checked = !!settings.lookup;
+  $('setCatalog').checked = !!settings.catalog;
+  $('setFeedback').addEventListener('change', e=>{ settings.feedback=e.target.checked; persist(); });
+  $('setLookup').addEventListener('change', e=>{ settings.lookup=e.target.checked; persist(); });
+  $('setCatalog').addEventListener('change', e=>{ settings.catalog=e.target.checked; persist(); });
+
+  $('exportCatalog').addEventListener('click', e=>{
+    e.preventDefault();
+    const rows = Object.entries(catalog).map(([b,n])=>`${b},"${(n||'').replace(/"/g,'""')}"`).join('\n');
+    const blob = new Blob(['barcode,name\n'+rows], {type:'text/csv'});
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download='product-catalog.csv';
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+  $('clearCatalog').addEventListener('click', e=>{
+    e.preventDefault();
+    if(confirm('Delete all saved product names?')){ catalog = {}; render(); toast('Saved names cleared'); }
+  });
+
+  /* ---------- Init ---------- */
+  $('listDate').value = new Date().toISOString().slice(0,10);
+  const sup = load('cc_supplier','');
+  if(sup) $('supplier').value = sup;
+  $('supplier').addEventListener('change', e=> save('cc_supplier', e.target.value));
+  render();
+
+  window.addEventListener('beforeunload', ()=>{ try{ if(reader) reader.reset(); }catch(e){} });
+})();
+</script>
+</body>
+</html>
