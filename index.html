@@ -207,6 +207,7 @@
       <div class="big">📝</div>
       Nothing yet — start scanning or type a product above.
     </div>
+    <button class="btn ghost" id="findNamesBtn" style="margin-top:12px;display:none">🔎 Find missing names online</button>
   </section>
 
   <!-- Settings -->
@@ -320,6 +321,8 @@
     const units = items.reduce((s,it)=>s+it.qty,0);
     $('counts').innerHTML = `<b>${items.length}</b> item${items.length!==1?'s':''} · <b>${units}</b> unit${units!==1?'s':''}`;
     $('catCount').textContent = Object.keys(catalog).length;
+    const unnamed = items.filter(it=>it.barcode && (!it.name || it.name===it.barcode)).length;
+    const fb = $('findNamesBtn'); if(fb) fb.style.display = unnamed ? 'block' : 'none';
     persist();
   }
   function esc(s){ return String(s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
@@ -377,8 +380,21 @@
     }
     return false;
   }
-  async function lookup(code){
-    // Open Food / Products / Beauty Facts — food, household & general, beauty. All free, no key.
+  // EAN-13 check digit for a 12-digit payload
+  function ean13Check(d12){ let s=0; for(let i=0;i<12;i++){ s += (+d12[i]) * (i%2 ? 3 : 1); } return (10 - (s%10)) % 10; }
+  // Barcodes to try for one scan: the code itself, plus normalised / inner-unit variants.
+  function gtinCandidates(code){
+    const out = []; const push = c => { if(c && /^\d+$/.test(c) && !out.includes(c)) out.push(c); };
+    push(code);
+    if(/^\d{12}$/.test(code)) push('0'+code);                        // UPC-A -> EAN-13
+    if(/^\d{13}$/.test(code) && code[0]==='0') push(code.slice(1));   // EAN-13 -> UPC-A
+    if(/^\d{14}$/.test(code)){                                        // GTIN-14 / ITF-14 case -> inner EAN-13
+      const data12 = code.slice(1,13); push(data12 + ean13Check(data12));
+    }
+    return out;
+  }
+  // Query the Open*Facts family for one barcode; return a name or ''
+  async function offLookup(code){
     const bases = [
       'https://world.openfoodfacts.org',
       'https://world.openproductsfacts.org',
@@ -393,9 +409,17 @@
         if(p){
           const nm = (p.product_name||'').trim() || (p.generic_name||'').trim()
             || [p.brands, p.quantity].filter(Boolean).join(' ').trim();
-          if(nm && applyName(code, nm)) return;
+          if(nm) return nm;
         }
-      }catch(e){ /* keep trying next source */ }
+      }catch(e){ /* try next source */ }
+    }
+    return '';
+  }
+  async function lookup(code){
+    // Try the code and its normalised / inner-unit variants (handles cases & UPC/EAN differences)
+    for(const cand of gtinCandidates(code)){
+      const nm = await offLookup(cand);
+      if(nm && applyName(code, nm)) return;
     }
     // Fallback: UPCitemdb free trial — general merchandise (limited daily lookups)
     try{
@@ -433,6 +457,14 @@
   $('tipsBtn').addEventListener('click', ()=>{
     const t = $('scanTips'); t.style.display = t.style.display==='none' ? 'block' : 'none';
   });
+  $('findNamesBtn').addEventListener('click', async ()=>{
+    const todo = items.filter(it=>it.barcode && (!it.name || it.name===it.barcode) && /^\d{6,14}$/.test(it.barcode));
+    if(!todo.length){ toast('No missing names'); return; }
+    const btn = $('findNamesBtn'); btn.disabled = true; btn.textContent = '🔎 Looking up '+todo.length+'…';
+    for(const it of todo){ await lookup(it.barcode); }
+    btn.disabled = false; btn.textContent = '🔎 Find missing names online';
+    toast('Finished looking up');
+  });
   $('photoInput').addEventListener('change', async e=>{
     const f = e.target.files && e.target.files[0]; if(!f) return;
     toast('Reading photo…');
@@ -454,7 +486,8 @@
   function hints(){
     const F = ZXing.BarcodeFormat, map = new Map();
     map.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
-      F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.CODE_93
+      F.EAN_13, F.EAN_8, F.UPC_A, F.UPC_E, F.CODE_128, F.CODE_39, F.ITF, F.CODE_93,
+      F.RSS_14, F.RSS_EXPANDED
     ]);
     map.set(ZXing.DecodeHintType.TRY_HARDER, true);
     return map;
